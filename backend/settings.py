@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 # =========================
 # BASE DIR & ENV
@@ -9,10 +10,23 @@ import dj_database_url
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 
-SECRET_KEY = os.getenv("SECRET_KEY", "unsafe-secret")
-DEBUG = os.getenv("DEBUG", "False") == "True"
-#ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "").split(",")
-ALLOWED_HOSTS = ['localhost','127.0.0.1','.onrender.com']
+def env_bool(name, default=False):
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+DEBUG = env_bool("DEBUG", True)
+SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = "django-insecure-local-development-only"
+    else:
+        raise ImproperlyConfigured("Defina SECRET_KEY no ambiente de produção.")
+
+default_hosts = "localhost,127.0.0.1" if DEBUG else "localhost,127.0.0.1,.onrender.com"
+ALLOWED_HOSTS = [host.strip() for host in os.getenv("ALLOWED_HOSTS", default_hosts).split(",") if host.strip()]
 
 
 # =========================
@@ -46,21 +60,42 @@ MIDDLEWARE = [
 ]
 
 # =========================
-# DATABASE
+# DATABASE: local SQLite or Supabase PostgreSQL via DATABASE_URL
 # =========================
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': 'acma_db',   # coloque o nome do seu banco
-        'USER': 'postgres',  # seu usuário do postgres
-        'PASSWORD': 'root', 
-        'HOST': 'localhost',
-        'PORT': '5432',
-        'OPTIONS': {
-            'sslmode': 'disable',  # força não usar SSL
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DB_POOLER_MODE = os.getenv("DB_POOLER_MODE", "direct").strip().lower()
+if DB_POOLER_MODE not in {"direct", "session", "transaction"}:
+    raise ImproperlyConfigured(
+        "DB_POOLER_MODE deve ser direct, session ou transaction."
+    )
+
+if DATABASE_URL:
+    try:
+        database_config = dj_database_url.parse(
+            DATABASE_URL,
+            conn_max_age=int(os.getenv("DB_CONN_MAX_AGE", "60")),
+            conn_health_checks=True,
+            ssl_require=env_bool("DB_SSL_REQUIRE", True),
+        )
+    except (TypeError, ValueError) as exc:
+        raise ImproperlyConfigured("DATABASE_URL ou DB_CONN_MAX_AGE inválido.") from exc
+
+    if DB_POOLER_MODE == "transaction":
+        # Transaction poolers can route each transaction to a different server connection.
+        database_config["DISABLE_SERVER_SIDE_CURSORS"] = True
+
+    DATABASES = {"default": database_config}
+elif DEBUG:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
         }
     }
-}
+else:
+    raise ImproperlyConfigured(
+        "Defina DATABASE_URL para PostgreSQL/Supabase ou ative DEBUG apenas em desenvolvimento."
+    )
 
 
 # =========================
@@ -129,11 +164,47 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 MEDIA_URL = "/media/"
-#MEDIA_ROOT = os.getenv("MEDIA_ROOT", BASE_DIR / "media") 
-MEDIA_ROOT = "/opt/render/project/src/media" 
-# No Render com Persistent Disk: MEDIA_ROOT=/opt/render/project/src/media
+MEDIA_ROOT = Path(os.getenv("MEDIA_ROOT", BASE_DIR / "media"))
 
 STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+
+# Supabase Storage is optional; when enabled it uses Supabase's S3-compatible endpoint.
+USE_SUPABASE_STORAGE = env_bool("USE_SUPABASE_STORAGE", False)
+if USE_SUPABASE_STORAGE:
+    storage_env = {
+        "SUPABASE_S3_ENDPOINT_URL": os.getenv("SUPABASE_S3_ENDPOINT_URL", "").strip(),
+        "SUPABASE_S3_REGION": os.getenv("SUPABASE_S3_REGION", "").strip(),
+        "SUPABASE_S3_ACCESS_KEY_ID": os.getenv("SUPABASE_S3_ACCESS_KEY_ID", "").strip(),
+        "SUPABASE_S3_SECRET_ACCESS_KEY": os.getenv("SUPABASE_S3_SECRET_ACCESS_KEY", "").strip(),
+        "SUPABASE_STORAGE_BUCKET": os.getenv("SUPABASE_STORAGE_BUCKET", "").strip(),
+    }
+    missing_storage_settings = [name for name, value in storage_env.items() if not value]
+    if missing_storage_settings:
+        raise ImproperlyConfigured(
+            "Storage Supabase ativo, mas faltam: " + ", ".join(missing_storage_settings)
+        )
+
+    STORAGES = {
+        "default": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": {
+                "access_key": storage_env["SUPABASE_S3_ACCESS_KEY_ID"],
+                "secret_key": storage_env["SUPABASE_S3_SECRET_ACCESS_KEY"],
+                "bucket_name": storage_env["SUPABASE_STORAGE_BUCKET"],
+                "endpoint_url": storage_env["SUPABASE_S3_ENDPOINT_URL"],
+                "region_name": storage_env["SUPABASE_S3_REGION"],
+                "addressing_style": "path",
+                "signature_version": "s3v4",
+                "default_acl": None,
+                "querystring_auth": True,
+                "querystring_expire": 300,
+                "file_overwrite": False,
+            },
+        },
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+        },
+    }
 
 # =========================
 # DJANGO DEFAULTS
