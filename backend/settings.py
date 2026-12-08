@@ -119,13 +119,21 @@ REST_FRAMEWORK = {
 # =========================
 # CORS
 # =========================
-CORS_ALLOWED_ORIGINS = [
+DEFAULT_CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://localhost:3001",
     "https://acma-admin.vercel.app",
     "https://www.acmaconsultancy.com",
     "https://acmaconsultancy.com",
 ]
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys(
+    DEFAULT_CORS_ALLOWED_ORIGINS
+    + [
+        origin.strip().rstrip("/")
+        for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
+))
 CORS_ALLOW_ALL_ORIGINS = DEBUG
 
 CORS_ALLOW_METHODS = [
