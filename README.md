@@ -32,16 +32,21 @@ As migrações criam o esquema no Supabase, mas não copiam os registos de `db.s
 | `session` | Backend persistente numa rede apenas IPv4, sem add-on IPv4. |
 | `transaction` | Runtime serverless/curto que precisa do pooler de transações. |
 
-## Ficheiros em Supabase Storage (opcional)
+## Ficheiros em Supabase Storage
 
-O campo `Certificado.arquivos` usa armazenamento local por omissão. Para passar novos uploads para Supabase Storage:
+O campo `Certificado.arquivos` e os restantes `FileField`/`ImageField` usam o storage definido em `STORAGES`. Localmente, sem credenciais, continuam a usar `MEDIA_ROOT`. Quando as cinco variáveis `AWS_*` estão completas o storage S3 do Supabase é activado automaticamente; também pode activá-lo explicitamente com `USE_SUPABASE_STORAGE=True`. No Render, a aplicação recusa iniciar sem storage persistente configurado, porque o disco local do serviço é efémero.
 
-1. Ative o protocolo S3 nas configurações de Storage do projeto Supabase.
-2. Crie um bucket privado para documentos e gere as credenciais S3 nas configurações do Storage.
-3. Preencha `SUPABASE_S3_ENDPOINT_URL`, `SUPABASE_S3_REGION`, `SUPABASE_S3_ACCESS_KEY_ID`, `SUPABASE_S3_SECRET_ACCESS_KEY` e `SUPABASE_STORAGE_BUCKET` no ambiente do Django.
-4. Defina `USE_SUPABASE_STORAGE=True`.
+1. No painel Supabase, abra **Storage** e active a ligação **S3** nas definições do Storage.
+2. Crie o bucket `documentos` como **privado** (ou indique outro nome em `AWS_STORAGE_BUCKET_NAME`).
+3. Na configuração S3, crie/consulte as Access Keys e copie o endpoint e a região apresentados pelo Supabase.
+4. Configure no `.env` local ou no ambiente do Render: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_STORAGE_BUCKET_NAME`, `AWS_S3_ENDPOINT_URL` e `AWS_S3_REGION_NAME`.
+5. No Render, defina também `USE_SUPABASE_STORAGE=True` e `DEBUG=False`.
 
-O endpoint costuma ter o formato `https://<project-ref>.storage.supabase.co/storage/v1/s3`; confirme o endpoint e a região no painel. O backend usa URLs assinadas de curta duração para buckets privados. As credenciais S3 têm acesso amplo ao Storage: guarde-as apenas no servidor e nunca no React. Esta configuração não copia os ficheiros já existentes em `media/`.
+As chaves S3 são de servidor, têm acesso amplo ao Storage e não respeitam RLS; nunca as coloque no React nem as envie em respostas API. O Django cria URLs S3 assinados por 5 minutos e não torna o bucket público. Os endpoints de certificados actuais usam `AllowAny`; por isso não é possível garantir que só utilizadores autenticados recebam os URLs sem alterar as permissões, alteração fora do âmbito autorizado desta tarefa.
+
+Os nomes armazenados na base de dados são caminhos relativos (por exemplo, `documentos/ficheiro.pdf`) e não precisam de migration de esquema. Activar o novo backend não copia automaticamente os ficheiros antigos. Os ficheiros que ainda existirem em `media/` podem ser enviados de novo pelo formulário actual; ficheiros que só existiam no disco efémero do Render precisam de ser recuperados de uma cópia e carregados novamente. Não foi encontrada a factura `factura-ML26120761A260_2.pdf` nem o certificado citado na pasta local do projecto.
+
+Para copiar os documentos locais que ainda existam e estejam referenciados pela tabela de certificados, configure o `DATABASE_URL` correcto, active o storage e execute primeiro `python manage.py migrate_media_to_supabase` (simulação). Revise os caminhos e depois execute `python manage.py migrate_media_to_supabase --execute`. O comando mantém os nomes, não altera os registos e informa ficheiros que já não existem localmente. Para desenvolvimento local sem storage, mantenha `USE_SUPABASE_STORAGE=False`; o Django serve os ficheiros locais apenas com `DEBUG=True`. Para testar a ligação real, use um bucket de teste e configure as variáveis acima. Não é necessária migration do banco para mudar o backend de ficheiros.
 
 ## Segurança e produção
 

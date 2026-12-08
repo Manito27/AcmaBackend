@@ -174,45 +174,88 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = Path(os.getenv("MEDIA_ROOT", BASE_DIR / "media"))
 
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+# O backend S3 compatível do Supabase é activado automaticamente quando as
+# credenciais estão completas. O nome antigo SUPABASE_S3_* continua aceite para
+# não quebrar ambientes que já o tenham configurado.
+storage_env = {
+    "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID", "").strip()
+    or os.getenv("SUPABASE_S3_ACCESS_KEY_ID", "").strip(),
+    "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY", "").strip()
+    or os.getenv("SUPABASE_S3_SECRET_ACCESS_KEY", "").strip(),
+    "AWS_STORAGE_BUCKET_NAME": os.getenv("AWS_STORAGE_BUCKET_NAME", "").strip()
+    or os.getenv("SUPABASE_STORAGE_BUCKET", "").strip()
+    or "documentos",
+    "AWS_S3_ENDPOINT_URL": os.getenv("AWS_S3_ENDPOINT_URL", "").strip()
+    or os.getenv("SUPABASE_S3_ENDPOINT_URL", "").strip(),
+    "AWS_S3_REGION_NAME": os.getenv("AWS_S3_REGION_NAME", "").strip()
+    or os.getenv("SUPABASE_S3_REGION", "").strip(),
+}
+storage_credentials_configured = all(
+    storage_env[name]
+    for name in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_S3_ENDPOINT_URL",
+        "AWS_S3_REGION_NAME",
+    )
+)
+storage_toggle = os.getenv("USE_SUPABASE_STORAGE")
+USE_SUPABASE_STORAGE = (
+    env_bool("USE_SUPABASE_STORAGE")
+    if storage_toggle is not None
+    else storage_credentials_configured
+)
 
-# Supabase Storage is optional; when enabled it uses Supabase's S3-compatible endpoint.
-USE_SUPABASE_STORAGE = env_bool("USE_SUPABASE_STORAGE", False)
-if USE_SUPABASE_STORAGE:
-    storage_env = {
-        "SUPABASE_S3_ENDPOINT_URL": os.getenv("SUPABASE_S3_ENDPOINT_URL", "").strip(),
-        "SUPABASE_S3_REGION": os.getenv("SUPABASE_S3_REGION", "").strip(),
-        "SUPABASE_S3_ACCESS_KEY_ID": os.getenv("SUPABASE_S3_ACCESS_KEY_ID", "").strip(),
-        "SUPABASE_S3_SECRET_ACCESS_KEY": os.getenv("SUPABASE_S3_SECRET_ACCESS_KEY", "").strip(),
-        "SUPABASE_STORAGE_BUCKET": os.getenv("SUPABASE_STORAGE_BUCKET", "").strip(),
-    }
-    missing_storage_settings = [name for name, value in storage_env.items() if not value]
-    if missing_storage_settings:
-        raise ImproperlyConfigured(
-            "Storage Supabase ativo, mas faltam: " + ", ".join(missing_storage_settings)
+# O disco local do Render é efémero; recusar iniciar sem storage persistente
+# evita que novos uploads pareçam bem-sucedidos e desapareçam num deploy.
+if env_bool("RENDER") and not USE_SUPABASE_STORAGE:
+    raise ImproperlyConfigured(
+        "No Render, configure o Supabase Storage com USE_SUPABASE_STORAGE=True "
+        "e as variáveis AWS_* antes de iniciar o serviço."
+    )
+
+if USE_SUPABASE_STORAGE and not storage_credentials_configured:
+    missing_storage_settings = [
+        name
+        for name in (
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_S3_ENDPOINT_URL",
+            "AWS_S3_REGION_NAME",
         )
+        if not storage_env[name]
+    ]
+    raise ImproperlyConfigured(
+        "Supabase Storage activo, mas faltam: " + ", ".join(missing_storage_settings)
+    )
 
-    STORAGES = {
-        "default": {
-            "BACKEND": "storages.backends.s3.S3Storage",
-            "OPTIONS": {
-                "access_key": storage_env["SUPABASE_S3_ACCESS_KEY_ID"],
-                "secret_key": storage_env["SUPABASE_S3_SECRET_ACCESS_KEY"],
-                "bucket_name": storage_env["SUPABASE_STORAGE_BUCKET"],
-                "endpoint_url": storage_env["SUPABASE_S3_ENDPOINT_URL"],
-                "region_name": storage_env["SUPABASE_S3_REGION"],
-                "addressing_style": "path",
-                "signature_version": "s3v4",
-                "default_acl": None,
-                "querystring_auth": True,
-                "querystring_expire": 300,
-                "file_overwrite": False,
-            },
-        },
-        "staticfiles": {
-            "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+default_storage = (
+    {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "access_key": storage_env["AWS_ACCESS_KEY_ID"],
+            "secret_key": storage_env["AWS_SECRET_ACCESS_KEY"],
+            "bucket_name": storage_env["AWS_STORAGE_BUCKET_NAME"],
+            "endpoint_url": storage_env["AWS_S3_ENDPOINT_URL"],
+            "region_name": storage_env["AWS_S3_REGION_NAME"],
+            "addressing_style": "path",
+            "signature_version": "s3v4",
+            "default_acl": None,
+            "querystring_auth": True,
+            "querystring_expire": 300,
+            "file_overwrite": False,
         },
     }
+    if USE_SUPABASE_STORAGE
+    else {"BACKEND": "django.core.files.storage.FileSystemStorage"}
+)
+
+STORAGES = {
+    "default": default_storage,
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
 
 # =========================
 # DJANGO DEFAULTS

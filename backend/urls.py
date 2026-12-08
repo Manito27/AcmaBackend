@@ -8,5 +8,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/', include('api.urls')),  # <--- adiciona a app api
 ]
-if settings.DEBUG:
+# Servir media pelo Django apenas no desenvolvimento local. Em produção os
+# FileField usam o URL assinado do storage configurado em STORAGES.
+if settings.DEBUG and not settings.USE_SUPABASE_STORAGE:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
